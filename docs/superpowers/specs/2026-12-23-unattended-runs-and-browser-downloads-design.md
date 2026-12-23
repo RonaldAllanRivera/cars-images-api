@@ -580,9 +580,9 @@ Each phase gets its own plan and can run in its own chat on its own branch.
 
 | Phase | What it delivers | Needs |
 |---|---|---|
-| **P1 Runner** | Import statuses and the backfill of existing imports, the activity-event table and the code that writes events, the runner command, schedule, lock, claims, stale recovery, block pause (the interrupted query goes back to `pending`), heartbeat, reuse of earlier results, the `ImportFinished` event, and Pause/Resume/Cancel/Retry as domain actions (no buttons). `runNextChunk()` is removed; Search Queries actions and the API's `run-chunk` become queue actions; the phone app's hook polls instead of looping. **SiteGround cron and the probe are set up before merge** (§6.9 steps 1 and 1a). | — |
+| **P1 Runner** | Import statuses and the backfill of existing imports, the activity-event table and the code that writes events, the runner command, schedule, lock, claims, stale recovery, block pause (the interrupted query goes back to `pending`), heartbeat, reuse of earlier results, the `ImportFinished` event, and Pause/Resume/Cancel/Retry as domain actions (no buttons). `runNextChunk()` is removed and the Search Queries progress callout becomes display-only; Search Queries actions and the API's `run-chunk` become queue actions; the phone app's hook polls instead of looping. **SiteGround cron and the probe are set up before merge** (§6.9 steps 1 and 1a). | — |
 | **P2 Big uploads** | New caps, the Livewire upload limit, the waiting ceiling, and the new import starting `queued`. | P1 |
-| **P3 Import page** | The home page with the search meter, activity log and buttons; Imports list columns; the runner banner; the display-only progress on Search Queries. | P1 |
+| **P3 Import page** | The home page with the search meter, activity log and buttons; Imports list columns; the runner banner. | P1 |
 | **P4 Notifications** | Bell, finished email, long-block alert, runner-stopped email, mail settings. | P1 |
 | **P5 Browser download** | Download runs and parts, the downloaded stamp, part lists, the browser downloader and ZIP library, the download meter, Resume, and "Only new". | P3 |
 | **P6 Rollout and docs** | The remaining SiteGround steps (§6.9 steps 2–4; the cron is already running since P1); a small import, then the full list on production; PLAN.md, README, DEPLOYMENT.md and CHANGELOG updated. | P2–P5 |
