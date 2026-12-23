@@ -88,6 +88,11 @@
         "allow-plugins": {
             "pestphp/pest-plugin": true,
             "php-http/discovery": true
+        },
+        "audit": {
+            "ignore": {
+                "PKSA-fzw3-cjhk-3239": "openspout/openspout GHSA-84qc-g7hh-cwgg (2026-12-23): memory exhaustion in its ODS/XLSX readers. Not reachable here: uploads are parsed with fgetcsv, exports are written by our own BatchCsvExporter, and no code uses Filament import/export actions or openspout readers. The only fix is openspout 5.16.1+, which needs PHP 8.4 and which filament/actions ^4.23 (5.12.7) does not allow. Remove this entry once Filament allows a fixed openspout."
+            }
         }
     },
     "minimum-stability": "stable",
