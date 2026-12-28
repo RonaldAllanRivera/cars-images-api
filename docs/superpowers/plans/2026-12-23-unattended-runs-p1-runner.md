@@ -741,7 +741,7 @@ Allan does these in SiteGround's Site Tools. They create no code files; code arr
 
 **S0. Find the two values every command below needs.**
 - **The app directory:** the `DEPLOY_PATH` value you saved for the GitHub deploy secret. Over SSH (DEPLOYMENT.md §2): `cd <DEPLOY_PATH> && pwd`. The printed absolute path is `APP_DIR`.
-- **The PHP binary:** run `php -v` in that SSH session. If it is 8.3, `PHP` is `php`. Otherwise use the `PHP_BIN` value from your deploy secrets, for example `/usr/local/php83/bin/php` (DEPLOYMENT.md §6.1).
+- **The PHP binary:** run `type -P php; php -v | head -n 1` in that SSH session. If the second line says 8.3 or newer, `PHP` is the full path on the first line. Otherwise use the `PHP_BIN` value from your deploy secrets, for example `/usr/local/php83/bin/php` (DEPLOYMENT.md §6.1). Always use the full path, never a bare `php`: cron can have a different `PATH` from SSH.
 
 **S1. Create the runner's cron job (before merge).**
 1. Go to **Site Tools → Devs → Cron Jobs**.
@@ -757,20 +757,24 @@ Until P1 deploys, `schedule:run` finds nothing scheduled and does nothing. Delet
 **S2. Measure how long SiteGround lets a process live (before merge).**
 1. In the same page, create a second cron job, with the same interval as S1, and this command. It runs once (the marker file stops repeats) and logs a timestamp every 10 seconds for 30 minutes:
    ```
-   [ -e "$HOME/cron-probe.started" ] || { touch "$HOME/cron-probe.started"; for i in $(seq 1 180); do date '+%F %T' >> "$HOME/cron-probe.log"; sleep 10; done; echo done >> "$HOME/cron-probe.log"; }
+   [ -e "$HOME/cron-probe.started" ] || { touch "$HOME/cron-probe.started"; ulimit -a > "$HOME/cron-probe.limits" 2>&1; for i in $(seq 1 180); do date -Is >> "$HOME/cron-probe.log"; sleep 10; done; echo done >> "$HOME/cron-probe.log"; }
    ```
-2. Wait 35 minutes, then over SSH run `head -n 1 ~/cron-probe.log; tail -n 2 ~/cron-probe.log`.
+   The command has no `%` on purpose: cron turns an unescaped `%` into a line break.
+2. Wait one cron interval plus 35 minutes (the probe starts at the next cron tick), then over SSH run `head -n 1 ~/cron-probe.log; tail -n 2 ~/cron-probe.log; grep -i time ~/cron-probe.limits`.
    - **The last line is `done`:** processes live at least 30 minutes.
    - **No `done`:** the lifetime is the last timestamp minus the first.
-3. Delete the probe cron job (trash icon), then `rm ~/cron-probe.log ~/cron-probe.started`.
+   - **The `time` line** is the CPU time limit for one process. Sleeping and waiting don't count toward it.
+3. Delete the probe cron job (trash icon), then `rm ~/cron-probe.log ~/cron-probe.started ~/cron-probe.limits`.
 
 **S3. Fit the settings to what you found (before merge)** (spec §6.10).
 
 | Shortest interval (S1) | Lifetime (S2) | What to do |
 |---|---|---|
 | 1 minute | any | Nothing; the defaults fit. |
-| N minutes (N > 1) | ≥ N minutes | Add `CARS_RUNNER_MAX_SECONDS` = (N × 60) − 300 and `CARS_RUNNER_STALE_MINUTES` = N + 10 to `APP_DIR/.env`. For example, for N = 30: 1500 and 40. |
-| N minutes (N > 1) | < N minutes | **Stop: don't merge.** The runner would sit idle most of the time, and a second trigger is needed (spec §6.10, third case). Take the two numbers back to a design chat. |
+| N minutes (N > 1) | longer than (N × 60) − 60 seconds | Add `CARS_RUNNER_MAX_SECONDS` = (N × 60) − 60 and `CARS_RUNNER_STALE_MINUTES` = N + 10 to `APP_DIR/.env`. For example: N = 5 → 240 and 15; N = 15 → 840 and 25; N = 30 → 1740 and 40. |
+| N minutes (N > 1) | (N × 60) − 60 seconds or less | **Stop: don't merge.** The runner would sit idle most of the time, and a second trigger is needed (spec §6.10, third case). Take the two numbers back to a design chat. |
+
+The cost of a budget this close to the interval: a killed runner's lock (budget + 300 seconds) can outlive the next cron tick, so that tick is lost.
 
 Also add `CARS_DISPLAY_TIMEZONE`, set to the timezone Rob reads times in, as a PHP zone name (for example `Asia/Manila` or `America/New_York`). Without it, every time in the panel shows in UTC. This one never blocks the merge.
 
