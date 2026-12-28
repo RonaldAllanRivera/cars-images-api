@@ -61,4 +61,9 @@ class CsvImport extends Model
     {
         return $this->hasMany(WikimediaBlockEvent::class);
     }
+
+    public function events(): HasMany
+    {
+        return $this->hasMany(ImportEvent::class)->orderBy('occurred_at')->orderBy('id');
+    }
 }
