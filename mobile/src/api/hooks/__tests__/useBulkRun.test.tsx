@@ -4,104 +4,113 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
 
 import * as client from '@/api/client';
-import { useBulkRun } from '../useBulkRun';
+import { canStartRun, useBulkRun } from '../useBulkRun';
 
-const wrapper = ({ children }: { children: ReactNode }) => {
-  const queryClient = new QueryClient({
+const newQueryClient = () =>
+  new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { gcTime: 0 } },
   });
 
-  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+const renderRun = (queryClient = newQueryClient()) =>
+  renderHook(() => useBulkRun(12), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  });
+
+/** Each GET takes the next status and repeats the last; the POST is separate. */
+const mockServer = (statuses: string[], runChunk: () => Promise<unknown> = async () => ({})) => {
+  const remaining = [...statuses];
+
+  return jest.spyOn(client, 'apiRequest').mockImplementation(async (path: string) => {
+    if (path === '/searches/run-chunk') return runChunk();
+
+    const status = remaining.length > 1 ? remaining.shift() : remaining[0];
+    return { data: { id: 12, status } };
+  });
 };
 
-const chunk = (over: Record<string, unknown> = {}) => ({
-  outcomes: [{ id: 1, make: 'Honda', model: 'Civic', from_year: 1998, outcome: 'completed' }],
-  ran_seconds: 1,
-  remaining: 0,
-  blocked: null,
-  ...over,
-});
+const callsTo = (spy: jest.SpyInstance, path: string) =>
+  spy.mock.calls.filter(([called]) => called === path).length;
 
 describe('useBulkRun', () => {
   beforeEach(() => jest.restoreAllMocks());
+  afterEach(() => jest.useRealTimers());
 
-  it('keeps asking until nothing remains', async () => {
-    const spy = jest
-      .spyOn(client, 'apiRequest')
-      .mockResolvedValueOnce(chunk({ remaining: 1 }))
-      .mockResolvedValueOnce(chunk({ remaining: 0 }));
-
-    const { result } = renderHook(() => useBulkRun(12), { wrapper });
-
-    act(() => result.current.start(2));
-
-    await waitFor(() => expect(result.current.status).toBe('finished'));
-    expect(spy).toHaveBeenCalledTimes(2);
-    expect(result.current.processed).toBe(2);
-  });
-
-  it('stops on a block rather than retrying', async () => {
-    // A block means stop asking. Retrying is how a temporary block becomes a
-    // longer one.
-    const spy = jest
-      .spyOn(client, 'apiRequest')
-      .mockResolvedValue(chunk({ remaining: 5, blocked: { status: 429, retry_after_seconds: 600 } }));
-
-    const { result } = renderHook(() => useBulkRun(12), { wrapper });
-
-    act(() => result.current.start(6));
-
-    await waitFor(() => expect(result.current.status).toBe('blocked'));
-    expect(spy).toHaveBeenCalledTimes(1);
-    expect(result.current.blocked?.retry_after_seconds).toBe(600);
-  });
-
-  it('counts failures separately from successes', async () => {
-    jest.spyOn(client, 'apiRequest').mockResolvedValueOnce(
-      chunk({
-        outcomes: [
-          { id: 1, make: 'A', model: null, from_year: 1998, outcome: 'completed' },
-          { id: 2, make: 'B', model: null, from_year: 1999, outcome: 'failed' },
-        ],
-        remaining: 0,
-      }),
-    );
-
-    const { result } = renderHook(() => useBulkRun(12), { wrapper });
-
-    act(() => result.current.start(2));
-
-    await waitFor(() => expect(result.current.status).toBe('finished'));
-    expect(result.current.processed).toBe(1);
-    expect(result.current.failed).toBe(1);
-  });
-
-  it('stops asking when paused', async () => {
-    const spy = jest.spyOn(client, 'apiRequest').mockResolvedValue(chunk({ remaining: 10 }));
-
-    const { result } = renderHook(() => useBulkRun(12), { wrapper });
-
-    act(() => result.current.start(11));
-    await waitFor(() => expect(spy).toHaveBeenCalled());
-    act(() => result.current.pause());
-
+  it('asks the server once and does not loop', async () => {
+    const spy = mockServer(['paused', 'queued']);
+    const { result } = renderRun();
     await waitFor(() => expect(result.current.status).toBe('paused'));
-    const callsAtPause = spy.mock.calls.length;
 
-    // Nothing further goes out. A chunk already in flight still finishes - the
-    // server cannot be interrupted - but no new one is sent.
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    expect(spy.mock.calls.length).toBe(callsAtPause);
+    await act(() => result.current.start());
+
+    await waitFor(() => expect(result.current.status).toBe('queued'));
+    expect(result.current.isStarting).toBe(false);
+    expect(callsTo(spy, '/searches/run-chunk')).toBe(1);
+    expect(spy).toHaveBeenCalledWith(
+      '/searches/run-chunk',
+      expect.objectContaining({ method: 'POST', body: { csv_import_id: 12 } }),
+    );
   });
 
-  it('surfaces the cars in the last chunk', async () => {
-    jest.spyOn(client, 'apiRequest').mockResolvedValueOnce(chunk({ remaining: 0 }));
+  it('polls the import every 5 seconds while it is running', async () => {
+    jest.useFakeTimers();
+    const spy = mockServer(['running', 'finished']);
+    const queryClient = newQueryClient();
+    const invalidate = jest.spyOn(queryClient, 'invalidateQueries');
+    const { result } = renderRun(queryClient);
+    await act(() => jest.advanceTimersByTimeAsync(0));
+    expect(result.current.status).toBe('running');
 
-    const { result } = renderHook(() => useBulkRun(12), { wrapper });
+    await act(() => jest.advanceTimersByTimeAsync(5000));
+    expect(callsTo(spy, '/imports/12')).toBe(2);
 
-    act(() => result.current.start(1));
+    // React Query hands results over on a timer of its own.
+    await act(() => jest.advanceTimersByTimeAsync(1));
+    expect(result.current.status).toBe('finished');
+    // The query rows below the panel have changed too.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['searches'] });
 
-    await waitFor(() => expect(result.current.status).toBe('finished'));
-    expect(result.current.lastOutcomes[0]?.make).toBe('Honda');
+    await act(() => jest.advanceTimersByTimeAsync(10000));
+    expect(callsTo(spy, '/imports/12')).toBe(2);
+  });
+
+  it('reports a cancelled import', async () => {
+    const message = 'This import was cancelled, so it can no longer run.';
+    mockServer(['paused', 'cancelled'], () => Promise.reject(new client.ApiError(409, message)));
+    const { result } = renderRun();
+    await waitFor(() => expect(result.current.status).toBe('paused'));
+
+    await act(() => result.current.start());
+
+    expect(result.current.error).toBe(message);
+    await waitFor(() => expect(result.current.status).toBe('cancelled'));
+  });
+
+  it('reports a start that never reached the server', async () => {
+    mockServer(['paused'], () => Promise.reject(new Error('Network request failed')));
+    const { result } = renderRun();
+    await waitFor(() => expect(result.current.status).toBe('paused'));
+
+    await act(() => result.current.start());
+
+    expect(result.current.error).toBe('Network request failed');
+    expect(result.current.isStarting).toBe(false);
+  });
+
+  it('is idle until the import loads', () => {
+    jest.spyOn(client, 'apiRequest').mockReturnValue(new Promise(() => {}));
+
+    expect(renderRun().result.current.status).toBe('idle');
+  });
+
+  it('offers a start only when there is work and nothing is running', () => {
+    expect(canStartRun('idle', 3)).toBe(true);
+    expect(canStartRun('paused', 3)).toBe(true);
+    expect(canStartRun('finished', 3)).toBe(true);
+    expect(canStartRun('queued', 3)).toBe(false);
+    expect(canStartRun('running', 3)).toBe(false);
+    expect(canStartRun('cancelled', 3)).toBe(false);
+    expect(canStartRun('finished', 0)).toBe(false);
   });
 });

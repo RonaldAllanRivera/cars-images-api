@@ -1,9 +1,8 @@
-import { useKeepAwake } from 'expo-keep-awake';
 import { Link, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
-import { useBulkRun } from '@/api/hooks/useBulkRun';
+import { canStartRun, useBulkRun } from '@/api/hooks/useBulkRun';
 import { useImport } from '@/api/hooks/useImports';
 import { useSearches } from '@/api/hooks/useSearches';
 import type { Search } from '@/api/schemas';
@@ -17,18 +16,6 @@ import { RunProgress } from '@/ui/RunProgress';
 import { Screen } from '@/ui/Screen';
 import { Skeleton } from '@/ui/Skeleton';
 import { StatusBadge } from '@/ui/StatusBadge';
-
-/**
- * Holds the screen on for as long as it is mounted, and is mounted only while
- * a run is active. A conditional `useKeepAwake()` is not possible - hooks
- * cannot be called conditionally - so the condition lives in whether this
- * renders at all.
- */
-function KeepScreenAwake() {
-  useKeepAwake();
-
-  return null;
-}
 
 export default function ImportDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -52,7 +39,8 @@ export default function ImportDetail() {
     );
   }
 
-  if (csvImport.isError || !csvImport.data) {
+  // Not isError: a failed poll sets that while the loaded data is still good.
+  if (!csvImport.data) {
     return (
       <Screen>
         <PageTitle title="Import - Cars Images" />
@@ -80,27 +68,22 @@ export default function ImportDetail() {
 
       <CoveragePanel coverage={data.coverage ?? null} selected={coverage} onSelect={setCoverage} />
 
-      {run.status === 'running' || run.status === 'paused' ? <KeepScreenAwake /> : null}
-
       <RunProgress
         status={run.status}
-        processed={run.processed}
-        failed={run.failed}
-        total={run.total}
-        secondsRemaining={run.secondsRemaining}
-        blocked={run.blocked}
-        onPause={run.pause}
-        onResume={run.resume}
+        total={data.coverage?.total ?? 0}
+        done={data.coverage?.searched ?? 0}
+        failed={data.coverage?.failed ?? 0}
       />
 
-      {/* Offered only when there is work: a Run button over a finished import
-          promises something the endpoint would answer with an empty chunk. */}
-      {notRun > 0 && (run.status === 'idle' || run.status === 'finished' || run.status === 'blocked') ? (
+      {run.error ? <ErrorBanner message={run.error} /> : null}
+
+      {canStartRun(run.status, notRun) ? (
         <View className="mb-6">
           <Button
-            label={`Run ${notRun} ${notRun === 1 ? 'query' : 'queries'}`}
+            label="Run in the background"
             size="lg"
-            onPress={() => run.start(notRun)}
+            pending={run.isStarting}
+            onPress={() => void run.start()}
           />
         </View>
       ) : null}

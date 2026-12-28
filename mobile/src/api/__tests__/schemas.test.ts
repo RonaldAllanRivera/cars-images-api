@@ -37,9 +37,11 @@ describe('the API contract', () => {
       ran_seconds: 8.4,
       remaining: 21,
       blocked: null,
+      import_status: 'queued',
     });
 
     expect(parsed.remaining).toBe(21);
+    expect(parsed.import_status).toBe('queued');
   });
 
   it('parses a blocked chunk', () => {
@@ -71,6 +73,7 @@ describe('the API contract', () => {
     const parsed = cursorPage(ImportSchema).parse(importsFixture);
 
     expect(parsed.data[0]?.original_filename).toBeTruthy();
+    expect(parsed.data[0]?.status).toBe('queued');
   });
 
   it('parses an import with its coverage', () => {

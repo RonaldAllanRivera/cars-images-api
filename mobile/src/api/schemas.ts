@@ -170,12 +170,16 @@ export const CoverageSchema = z.object({
 });
 export type Coverage = z.infer<typeof CoverageSchema>;
 
+export const ImportStatusSchema = z.enum(['queued', 'running', 'paused', 'cancelled', 'finished']);
+export type ImportStatus = z.infer<typeof ImportStatusSchema>;
+
 export const ImportSchema = z.object({
   id: z.number().int(),
   original_filename: z.string(),
   total_rows: z.number().int().nullable(),
   unique_combos: z.number().int().nullable(),
   duplicates_skipped: z.number().int().nullable(),
+  status: ImportStatusSchema.optional(),
   imported_by: z.number().int().nullable(),
   importer_name: z.string().nullable().optional(),
   searches_count: z.number().int().optional(),
@@ -187,11 +191,8 @@ export const ImportSchema = z.object({
 export type Import = z.infer<typeof ImportSchema>;
 
 /**
- * One search's result inside a bulk-run chunk.
- *
- * No `skipped`: the server re-selects from the database each call rather than
- * draining a queue captured at start, so a row deleted or finished by someone
- * else is simply not selected. There is nothing to skip.
+ * One search's result inside a bulk-run chunk. The server runs imports in the
+ * background now and always sends an empty list.
  */
 export const RunOutcomeSchema = z.object({
   id: z.number().int(),
@@ -205,13 +206,14 @@ export type RunOutcome = z.infer<typeof RunOutcomeSchema>;
 export const RunChunkResponseSchema = z.object({
   outcomes: z.array(RunOutcomeSchema),
   ran_seconds: z.number(),
-  /** Recounted server-side after the slice, so it survives a dropped response. */
+  /** The import's queries still waiting to run. */
   remaining: z.number().int(),
   // Wikimedia does not always send Retry-After, so the window is nullable even
   // when a block did happen.
   blocked: z
     .object({ status: z.number().int(), retry_after_seconds: z.number().int().nullable() })
     .nullable(),
+  import_status: ImportStatusSchema.optional(),
 });
 export type RunChunkResponse = z.infer<typeof RunChunkResponseSchema>;
 
