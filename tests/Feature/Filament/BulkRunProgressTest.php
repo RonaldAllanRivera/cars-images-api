@@ -100,6 +100,18 @@ class BulkRunProgressTest extends TestCase
         $this->assertSame('pending', $active->searches()->sole()->status);
     }
 
+    public function test_queueing_nothing_is_not_announced_as_a_success(): void
+    {
+        $cancelled = $this->makeImport(['failed'], ['status' => 'cancelled']);
+
+        $this->page()
+            ->callTableBulkAction('runSelected', $cancelled->searches)
+            ->assertNotified(Notification::make()
+                ->title('Nothing queued')
+                ->body('0 queries queued. 1 belong to cancelled imports and were not queued.')
+                ->warning());
+    }
+
     public function test_the_callout_shows_waiting_work_without_driving_it(): void
     {
         $this->freezeSecond();

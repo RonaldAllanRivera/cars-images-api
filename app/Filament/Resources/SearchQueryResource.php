@@ -151,16 +151,20 @@ class SearchQueryResource extends Resource
         ['queued' => $queued, 'skipped_cancelled' => $skipped] = app(QueueSearchQueries::class)
             ->queue($searchIds, auth()->user());
 
-        $body = "{$queued} queries queued. The background runner picks them up on its next run.";
+        $body = "{$queued} queries queued.";
+
+        if ($queued > 0) {
+            $body .= ' The background runner picks them up on its next run.';
+        }
 
         if ($skipped > 0) {
             $body .= " {$skipped} belong to cancelled imports and were not queued.";
         }
 
         Notification::make()
-            ->title('Queued')
+            ->title($queued > 0 ? 'Queued' : 'Nothing queued')
             ->body($body)
-            ->success()
+            ->status($queued > 0 ? 'success' : 'warning')
             ->send();
     }
 
