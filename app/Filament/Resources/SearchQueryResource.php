@@ -2,11 +2,12 @@
 
 namespace App\Filament\Resources;
 
-use App\Exceptions\WikimediaBlockedException;
 use App\Filament\Resources\SearchQueryResource\Pages;
 use App\Models\CarSearch;
 use App\Models\CsvImport;
-use App\Services\Search\RunSearchQueryAction;
+use App\Services\Runner\RunnerHealth;
+use App\Services\Search\QueueSearchQueries;
+use App\Support\DisplayTime;
 use BackedEnum;
 use Filament\Actions;
 use Filament\Notifications\Notification;
@@ -15,8 +16,9 @@ use Filament\Schemas\Schema;
 use Filament\Tables;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
-use Throwable;
+use Illuminate\Database\Eloquent\Collection;
 use UnitEnum;
 
 class SearchQueryResource extends Resource
@@ -46,21 +48,19 @@ class SearchQueryResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            // Rendered inside the page's Livewire component, so wire:poll binds
-            // to ListSearchQueries. Returning null when idle matters: a poll
-            // that is always present would drive runNextChunk once a second on
-            // a page where nobody is running anything.
-            ->header(fn ($livewire) => $livewire instanceof Pages\ListSearchQueries
-                && ($livewire->runActive || $livewire->runBlockMessage !== null)
+            // Reports the background runner. The table's own poll refreshes it.
+            ->header(function (RunnerHealth $health): ?View {
+                $waiting = $health->waitingCount();
+                $blocked = $health->isBlocked();
+
+                return $waiting > 0 || $blocked
                     ? view('filament.bulk-run-progress', [
-                        'active' => $livewire->runActive,
-                        'total' => $livewire->runTotal,
-                        'processed' => $livewire->runProcessed,
-                        'failed' => $livewire->runFailed,
-                        'blockMessage' => $livewire->runBlockMessage,
-                        'secondsRemaining' => $livewire->runSecondsRemaining(),
+                        'waiting' => $waiting,
+                        'lastRan' => DisplayTime::ago($health->lastRanAt()),
+                        'retryingAt' => $blocked ? DisplayTime::moment($health->blockedUntil()) : null,
                     ])
-                    : null)
+                    : null;
+            })
             ->poll('3s')
             ->columns([
                 Tables\Columns\TextColumn::make('from_year')->label('Year')->sortable(),
@@ -120,34 +120,11 @@ class SearchQueryResource extends Resource
             ])
             ->recordActions([
                 Actions\Action::make('run')
-                    ->label('Run')
+                    ->label('Run in background')
                     ->icon('heroicon-o-play')
                     ->color('primary')
                     ->visible(fn (CarSearch $record) => in_array($record->status, ['pending', 'failed'], true))
-                    ->action(function (CarSearch $record) {
-                        try {
-                            app(RunSearchQueryAction::class)->execute($record);
-
-                            Notification::make()
-                                ->title('Query complete')
-                                ->body("{$record->from_year} {$record->make} {$record->model} — done.")
-                                ->success()
-                                ->send();
-                        } catch (WikimediaBlockedException $e) {
-                            Notification::make()
-                                ->title('Wikimedia blocked')
-                                ->body("HTTP {$e->statusCode} — see Block Events. Retry-After: ".($e->retryAfterSeconds ?? 'n/a').'s')
-                                ->danger()
-                                ->persistent()
-                                ->send();
-                        } catch (Throwable $e) {
-                            Notification::make()
-                                ->title('Query failed')
-                                ->body($e->getMessage())
-                                ->danger()
-                                ->send();
-                        }
-                    }),
+                    ->action(fn (CarSearch $record) => self::queueInBackground([$record->id])),
                 Actions\Action::make('viewResults')
                     ->label('View results')
                     ->icon('heroicon-o-photo')
@@ -157,20 +134,34 @@ class SearchQueryResource extends Resource
             ])
             ->toolbarActions([
                 Actions\BulkAction::make('runSelected')
-                    ->label('Run Selected')
+                    ->label('Run selected in background')
                     ->icon('heroicon-o-play')
                     ->color('primary')
                     ->requiresConfirmation()
-                    ->modalDescription('Runs every selected query, a few at a time, and reports progress as it goes. You can pause at any point, and Wikimedia rate-limiting stops it automatically.')
-                    // Seeds the queue and returns immediately. The work happens
-                    // in ListSearchQueries::runNextChunk(), one bounded request
-                    // per poll — doing it here would put the whole selection
-                    // inside a single request and back into max_execution_time
-                    // territory.
-                    ->action(fn ($records, $livewire) => $livewire->startBulkRun(
-                        collect($records)->pluck('id')->all(),
-                    )),
+                    ->modalDescription('Queues every selected query. The server runs them in the background; you can close this tab.')
+                    ->action(fn (Collection $records) => self::queueInBackground($records->modelKeys())),
             ]);
+    }
+
+    /**
+     * @param  array<int, int>  $searchIds
+     */
+    public static function queueInBackground(array $searchIds): void
+    {
+        ['queued' => $queued, 'skipped_cancelled' => $skipped] = app(QueueSearchQueries::class)
+            ->queue($searchIds, auth()->user());
+
+        $body = "{$queued} queries queued. The background runner picks them up on its next run.";
+
+        if ($skipped > 0) {
+            $body .= " {$skipped} belong to cancelled imports and were not queued.";
+        }
+
+        Notification::make()
+            ->title('Queued')
+            ->body($body)
+            ->success()
+            ->send();
     }
 
     public static function getPages(): array

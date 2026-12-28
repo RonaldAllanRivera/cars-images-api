@@ -2,216 +2,145 @@
 
 namespace Tests\Feature\Filament;
 
+use App\Enums\ImportStatus;
 use App\Filament\Resources\SearchQueryResource\Pages\ListSearchQueries;
-use App\Models\CarSearch;
-use App\Models\CsvImport;
+use App\Models\ImportEvent;
+use App\Models\RunnerState;
 use App\Models\User;
+use Filament\Notifications\Notification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
+use Tests\Concerns\BuildsImports;
 use Tests\TestCase;
 
 /**
- * The bulk run drives itself.
- *
- * "Run Selected" used to process one chunk per click, because there is no
- * queue worker and a single request cannot outlast max_execution_time. That
- * held, but it meant four clicks for 58 rows with no idea how long each would
- * take. The click now only seeds a queue; the browser polls `runNextChunk`,
- * and each poll is its own bounded request — so the execution-time protection
- * is unchanged while the admin stops being the scheduler.
+ * The panel puts queries in line; only the background runner runs them.
  */
 class BulkRunProgressTest extends TestCase
 {
+    use BuildsImports;
     use RefreshDatabase;
+
+    private User $user;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        // The 1s courtesy pause between queries is real etiquette in
-        // production and pure latency in a test.
-        config()->set('cars-images.bulk_run_sleep_seconds_between_queries', 0);
+        $this->user = User::factory()->create(['name' => 'Allan']);
+        Http::fake();
     }
 
-    /**
-     * @return array<int, CarSearch>
-     */
-    private function pendingSearches(User $user, int $count): array
+    private function page(): Testable
     {
-        $csvImport = CsvImport::create([
-            'original_filename' => 'sample.csv',
-            'total_rows' => $count, 'unique_combos' => $count, 'duplicates_skipped' => 0,
-            'imported_by' => $user->id,
-        ]);
-
-        return array_map(fn (int $i) => CarSearch::create([
-            'make' => 'Toyota', 'model' => 'RAV4',
-            'from_year' => 1997 + $i, 'to_year' => 1997 + $i,
-            'transparent_background' => false, 'images_per_year' => 5,
-            'status' => 'pending', 'requested_by' => $user->id,
-            'csv_import_id' => $csvImport->id,
-        ]), range(0, $count - 1));
+        return Livewire::actingAs($this->user)->test(ListSearchQueries::class);
     }
 
-    private function fakeEmptyCommons(): void
+    public function test_run_selected_queues_and_runs_nothing(): void
     {
-        Http::fake(['*' => Http::response(['query' => ['pages' => []]], 200)]);
-    }
+        $import = $this->makeImport(['pending', 'failed', 'completed'], ['status' => 'finished', 'finished_at' => now()]);
 
-    public function test_the_click_only_seeds_the_queue_and_runs_nothing_yet(): void
-    {
-        // The seeding request must return immediately. If it processed even one
-        // search it would be doing the browser's job, and a large selection
-        // would push the click itself back towards max_execution_time.
-        $this->fakeEmptyCommons();
+        $this->page()
+            ->callTableBulkAction('runSelected', $import->searches)
+            ->assertNotified(Notification::make()
+                ->title('Queued')
+                ->body('2 queries queued. The background runner picks them up on its next run.')
+                ->success());
 
-        $user = User::factory()->create();
-        $searches = $this->pendingSearches($user, 3);
-
-        Livewire::actingAs($user)
-            ->test(ListSearchQueries::class)
-            ->callTableBulkAction('runSelected', $searches)
-            ->assertSet('runActive', true)
-            ->assertSet('runTotal', 3)
-            ->assertSet('runProcessed', 0);
-
-        foreach ($searches as $search) {
-            $this->assertSame('pending', $search->fresh()->status);
-        }
-
+        $this->assertSame(
+            ['pending', 'pending', 'completed'],
+            $import->searches()->orderBy('id')->pluck('status')->all(),
+        );
+        $this->assertSame(ImportStatus::Queued, $import->fresh()->status);
         Http::assertNothingSent();
     }
 
-    public function test_each_poll_drains_a_chunk_and_the_last_one_announces_the_finish(): void
+    public function test_run_selected_resumes_a_paused_import(): void
     {
-        $this->fakeEmptyCommons();
+        $import = $this->makeImport(['pending'], ['status' => 'paused', 'paused_at' => now()]);
 
-        $user = User::factory()->create();
-        $searches = $this->pendingSearches($user, 3);
+        $this->page()->callTableBulkAction('runSelected', $import->searches);
 
-        $component = Livewire::actingAs($user)
-            ->test(ListSearchQueries::class)
-            ->callTableBulkAction('runSelected', $searches);
-
-        // One chunk is bounded by seconds and by query count; with the pause
-        // disabled these three fit in one, so a single poll finishes the run.
-        $component->call('runNextChunk')
-            ->assertSet('runActive', false)
-            ->assertSet('runProcessed', 3)
-            ->assertDispatched('bulk-run-finished', status: 'finished', processed: 3);
-
-        foreach ($searches as $search) {
-            $this->assertSame('completed', $search->fresh()->status);
-        }
+        $this->assertSame(ImportStatus::Queued, $import->fresh()->status);
+        $event = $import->events()->sole();
+        $this->assertSame(ImportEvent::TYPE_RESUMED, $event->type);
+        $this->assertSame('Resumed by Allan', $event->message);
     }
 
-    public function test_a_chunk_stops_at_the_query_cap_and_the_run_continues_on_the_next_poll(): void
+    public function test_an_import_is_resumed_once_however_many_rows_are_selected(): void
     {
-        // Proves the loop is genuinely resumable rather than finishing in one
-        // pass because the test data is small.
-        config()->set('cars-images.bulk_run_max_queries_per_chunk', 2);
-        $this->fakeEmptyCommons();
+        $first = $this->makeImport(['pending', 'failed', 'pending'], ['status' => 'paused']);
+        $second = $this->makeImport(['failed'], ['status' => 'paused']);
 
-        $user = User::factory()->create();
-        $searches = $this->pendingSearches($user, 5);
+        $this->page()->callTableBulkAction(
+            'runSelected',
+            $first->searches->concat($second->searches),
+        );
 
-        $component = Livewire::actingAs($user)
-            ->test(ListSearchQueries::class)
-            ->callTableBulkAction('runSelected', $searches);
-
-        $component->call('runNextChunk')
-            ->assertSet('runProcessed', 2)
-            ->assertSet('runActive', true)
-            ->assertNotDispatched('bulk-run-finished');
-
-        $component->call('runNextChunk')->assertSet('runProcessed', 4);
-        $component->call('runNextChunk')
-            ->assertSet('runProcessed', 5)
-            ->assertSet('runActive', false)
-            ->assertDispatched('bulk-run-finished');
+        $this->assertSame(1, $first->events()->count());
+        $this->assertSame(1, $second->events()->count());
     }
 
-    public function test_a_wikimedia_block_halts_the_run_and_says_so(): void
+    public function test_rows_of_a_cancelled_import_are_not_queued(): void
     {
-        // A block must stop the poll, not let it hammer a rate-limited API once
-        // a second until the queue drains.
-        Http::fake(['*' => Http::response('Too Many Requests', 429)]);
+        $cancelled = $this->makeImport(['failed'], ['status' => 'cancelled']);
+        $active = $this->makeImport(['failed']);
 
-        $user = User::factory()->create();
-        $searches = $this->pendingSearches($user, 3);
+        $this->page()
+            ->callTableBulkAction('runSelected', $cancelled->searches->concat($active->searches))
+            ->assertNotified(Notification::make()
+                ->title('Queued')
+                ->body('1 queries queued. The background runner picks them up on its next run. 1 belong to cancelled imports and were not queued.')
+                ->success());
 
-        Livewire::actingAs($user)
-            ->test(ListSearchQueries::class)
-            ->callTableBulkAction('runSelected', $searches)
-            ->call('runNextChunk')
-            ->assertSet('runActive', false)
-            ->assertDispatched('bulk-run-finished', status: 'blocked')
-            ->assertNotSet('runBlockMessage', null);
+        $this->assertSame('failed', $cancelled->searches()->sole()->status);
+        $this->assertSame(ImportStatus::Cancelled, $cancelled->fresh()->status);
+        $this->assertSame('pending', $active->searches()->sole()->status);
     }
 
-    public function test_pausing_stops_the_run_but_keeps_the_queue(): void
+    public function test_the_callout_shows_waiting_work_without_driving_it(): void
     {
-        config()->set('cars-images.bulk_run_max_queries_per_chunk', 1);
-        $this->fakeEmptyCommons();
+        $this->freezeSecond();
+        $this->makeImport(['pending']);
+        RunnerState::current()->update(['last_ran_at' => now()->subMinutes(2)]);
 
-        $user = User::factory()->create();
-        $searches = $this->pendingSearches($user, 4);
-
-        $component = Livewire::actingAs($user)
-            ->test(ListSearchQueries::class)
-            ->callTableBulkAction('runSelected', $searches)
-            ->call('runNextChunk')
-            ->call('pauseBulkRun')
-            ->assertSet('runActive', false)
-            ->assertSet('runProcessed', 1);
-
-        // A paused run must not advance even if a poll slips through.
-        $component->call('runNextChunk')->assertSet('runProcessed', 1);
-
-        $component->call('resumeBulkRun')->assertSet('runActive', true);
+        $this->page()
+            ->assertSee('Running in the background')
+            ->assertSee('1 queries waiting')
+            ->assertSee('runner last ran 2 min ago')
+            ->assertDontSee('retrying at')
+            ->assertDontSee('runNextChunk', escape: false)
+            ->assertDontSee('wire:poll.keep-alive', escape: false);
     }
 
-    public function test_already_completed_rows_are_skipped_without_being_re_run(): void
+    public function test_the_callout_says_never_before_the_runners_first_run(): void
     {
-        $this->fakeEmptyCommons();
+        $this->makeImport(['pending']);
 
-        $user = User::factory()->create();
-        $searches = $this->pendingSearches($user, 3);
-        $searches[1]->forceFill(['status' => 'completed'])->save();
-
-        Livewire::actingAs($user)
-            ->test(ListSearchQueries::class)
-            ->callTableBulkAction('runSelected', $searches)
-            ->call('runNextChunk')
-            ->assertSet('runProcessed', 2)
-            ->assertSet('runActive', false);
+        $this->page()->assertSee('runner last ran never');
     }
 
-    public function test_the_progress_panel_is_rendered_while_a_run_is_active(): void
+    public function test_the_callout_reports_a_block(): void
     {
-        // Wiring guard. Every assertion above can pass while the panel is never
-        // rendered, leaving the run with no progress bar and - worse - no
-        // poll to advance it, so it would seed and then sit there forever.
-        $this->fakeEmptyCommons();
+        $this->travelTo('2026-12-28 20:00:00');
+        config()->set('cars-images.display_timezone', 'America/Phoenix');
+        RunnerState::current()->update(['blocked_until' => now()->addMinutes(10)]);
 
-        $user = User::factory()->create();
-        $searches = $this->pendingSearches($user, 3);
-        config()->set('cars-images.bulk_run_max_queries_per_chunk', 1);
-
-        Livewire::actingAs($user)
-            ->test(ListSearchQueries::class)
-            ->callTableBulkAction('runSelected', $searches)
-            ->assertSee('runNextChunk', escape: false)
-            ->assertSee('wire:poll', escape: false);
+        $this->page()
+            ->assertSee('Wikimedia asked us to slow down')
+            ->assertSee('retrying at Dec 28 13:10')
+            ->assertDontSee('Running in the background');
     }
 
-    public function test_no_panel_and_no_poll_before_a_run_starts(): void
+    public function test_no_callout_when_nothing_waits(): void
     {
-        // The inverse matters just as much: an always-on poll would fire a
-        // request every second on a page nobody is running anything from.
-        Livewire::actingAs(User::factory()->create())
-            ->test(ListSearchQueries::class)
-            ->assertDontSee('runNextChunk', escape: false);
+        // A paused import keeps pending rows, but the runner will not take them.
+        $this->makeImport(['pending'], ['status' => 'paused']);
+
+        $this->page()
+            ->assertDontSee('Running in the background')
+            ->assertDontSee('queries waiting');
     }
 }
