@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\ImportStatus;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -17,6 +18,19 @@ class CsvImport extends Model
         'unique_combos',
         'duplicates_skipped',
         'imported_by',
+        'status',
+        'started_at',
+        'paused_at',
+        'cancelled_at',
+        'finished_at',
+    ];
+
+    /**
+     * Matches the column default, so a just-created model has a status
+     * without a refresh.
+     */
+    protected $attributes = [
+        'status' => 'queued',
     ];
 
     protected function casts(): array
@@ -25,6 +39,11 @@ class CsvImport extends Model
             'total_rows' => 'integer',
             'unique_combos' => 'integer',
             'duplicates_skipped' => 'integer',
+            'status' => ImportStatus::class,
+            'started_at' => 'immutable_datetime',
+            'paused_at' => 'immutable_datetime',
+            'cancelled_at' => 'immutable_datetime',
+            'finished_at' => 'immutable_datetime',
         ];
     }
 
