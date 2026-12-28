@@ -45,9 +45,9 @@ return [
     | Pipeline error log
     |--------------------------------------------------------------------------
     |
-    | How long a recorded failure is kept. Nothing prunes on a schedule: there
-    | is no cron on shared hosting, so rows go when `error-events:prune` is run
-    | by hand or from the Prune action on the log page.
+    | How long a recorded failure is kept. Nothing prunes on a schedule: rows go
+    | when `error-events:prune` is run by hand or from the Prune action on the
+    | log page.
     */
     'error_log_retention_days' => env('ERROR_LOG_RETENTION_DAYS', 30),
 
@@ -57,8 +57,8 @@ return [
     | Every rejected row and every failed query logs a row, so one bad upload
     | could otherwise write thousands. Past this count the import records a
     | single "further errors suppressed" notice and stops. The count is taken
-    | from the database on each write, because a bulk run is chunked across
-    | separate Livewire requests and an in-memory tally would reset with each.
+    | from the database on each write, because one import's queries
+    | run across many cron runs and an in-memory tally would reset with each.
     */
     'error_log_max_events_per_import' => env('ERROR_LOG_MAX_EVENTS_PER_IMPORT', 500),
 
@@ -67,18 +67,6 @@ return [
     | Bulk run pacing
     |--------------------------------------------------------------------------
     */
-
-    'bulk_run_max_queries_per_chunk' => env('CARS_BULK_RUN_MAX_QUERIES', 50),
-
-    'bulk_run_max_seconds_per_chunk' => env('CARS_BULK_RUN_MAX_SECONDS', 50),
-
-    /*
-     | Wall-clock budget for one auto-driven chunk. Much shorter than the
-     | manual chunk above: the browser polls for the next one immediately, so
-     | a short chunk costs nothing but makes the progress bar and the estimate
-     | move often enough to read as live rather than stuck.
-     */
-    'bulk_run_auto_chunk_seconds' => env('CARS_BULK_RUN_AUTO_CHUNK_SECONDS', 10),
 
     'bulk_run_sleep_seconds_between_queries' => env('CARS_BULK_RUN_SLEEP_SECONDS', 1),
 

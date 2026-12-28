@@ -15,9 +15,8 @@ class ListErrorEvents extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
-            // Pruning is a button because there is no cron on the production
-            // host: a scheduled prune would never fire, so clearing the log has
-            // to be something the operator can do from here. The retention rule
+            // Nothing prunes on a schedule, so clearing the log has to be
+            // something the operator can do from here. The retention rule
             // itself lives in the command, called below, rather than being
             // reimplemented on the page.
             Actions\Action::make('prune')

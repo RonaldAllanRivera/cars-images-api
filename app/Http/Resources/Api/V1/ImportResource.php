@@ -50,6 +50,7 @@ class ImportResource extends JsonResource
             'total_rows' => $this->total_rows,
             'unique_combos' => $this->unique_combos,
             'duplicates_skipped' => $this->duplicates_skipped,
+            'status' => $this->status->value,
             'imported_by' => $this->imported_by,
             'importer_name' => $this->whenLoaded('importer', fn () => $this->importer?->name),
             'searches_count' => $this->whenCounted('searches'),

@@ -8,9 +8,8 @@ use Illuminate\Console\Command;
 /**
  * Delete error events past their retention window.
  *
- * Deliberately NOT registered on the scheduler: there is no cron on the
- * production host, so a scheduled prune would silently never run. Pruning is
- * something the operator triggers — from here, or from the Prune action on the
+ * Deliberately NOT registered on the scheduler: pruning is something the
+ * operator triggers — from here, or from the Prune action on the
  * log page, which calls prune() below so there is one implementation of the
  * retention rule rather than two that can disagree.
  */
