@@ -98,7 +98,7 @@ class BackgroundRunner
             $askedWikimedia = true;
 
             try {
-                if ($this->reuser->reuse($search)) {
+                if ($this->reuseEarlierResult($search)) {
                     $reused++;
                     $askedWikimedia = false;
                 } else {
@@ -113,7 +113,6 @@ class BackgroundRunner
                 break;
             } catch (Throwable) {
                 // RunSearchQueryAction has marked the query failed and logged why.
-                // If the reuse failed, the claim goes stale and is tried again.
                 $failed++;
             }
 
@@ -198,6 +197,21 @@ class BackgroundRunner
         }
 
         return null;
+    }
+
+    /**
+     * Reuse only saves a request, so when it breaks the query runs normally.
+     */
+    private function reuseEarlierResult(CarSearch $search): bool
+    {
+        try {
+            return $this->reuser->reuse($search);
+        } catch (Throwable $e) {
+            report($e);
+            $search->refresh();
+
+            return false;
+        }
     }
 
     private function recordBlock(CsvImport $import, WikimediaBlockedException $e): void

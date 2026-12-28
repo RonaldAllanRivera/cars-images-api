@@ -12,14 +12,17 @@ use App\Models\RunnerState;
 use App\Models\User;
 use App\Services\Imports\ImportLifecycle;
 use App\Services\Runner\BackgroundRunner;
+use App\Services\Runner\EarlierResultReuser;
 use App\Services\Runner\RunnerReport;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
+use RuntimeException;
 use Tests\Concerns\BuildsImports;
 use Tests\TestCase;
 
@@ -326,6 +329,32 @@ class BackgroundRunnerTest extends TestCase
         );
         $this->assertSame($state->blocked_until->toIso8601String(), $event->details['retry_at']);
         $this->assertSame(429, $event->details['http_status']);
+    }
+
+    public function test_a_busy_wikimedia_does_not_complete_a_query_as_empty(): void
+    {
+        Http::fake(['*' => Http::response(['error' => ['code' => 'maxlag', 'info' => 'Lagged.']], 200, ['Retry-After' => '5'])]);
+        $import = $this->makeImport(['pending']);
+
+        $report = $this->runFor(60);
+
+        $this->assertTrue($report->blocked);
+        $this->assertSame(['pending'], $this->statuses($import));
+    }
+
+    public function test_a_failed_reuse_is_reported_and_asks_wikimedia_instead(): void
+    {
+        $this->fakeEmptyCommons();
+        Exceptions::fake();
+        $this->mock(EarlierResultReuser::class)
+            ->shouldReceive('reuse')->once()->andThrow(new RuntimeException('Copy failed.'));
+        $import = $this->makeImport(['pending']);
+
+        $report = $this->runFor(60);
+
+        $this->assertSame(1, $report->ran);
+        $this->assertSame(['completed'], $this->statuses($import));
+        Exceptions::assertReported(fn (RuntimeException $e) => $e->getMessage() === 'Copy failed.');
     }
 
     public function test_without_retry_after_the_default_pause_applies(): void

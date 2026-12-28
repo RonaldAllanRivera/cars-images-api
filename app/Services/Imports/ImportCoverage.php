@@ -45,9 +45,8 @@ class ImportCoverage
         }
 
         /*
-         * `running` counts as not-run. There is no queue worker on this host,
-         * so a row left `running` is a request that died mid-search rather
-         * than work in progress - it still needs doing.
+         * `running` counts as not-run: the background runner is on it now, or
+         * was killed part way and will take it again.
          */
         $notRun = $searches()->whereIn('status', ['pending', 'running'])->count();
 
