@@ -6,6 +6,7 @@
             "total_rows": 2,
             "unique_combos": 2,
             "duplicates_skipped": 0,
+            "status": "queued",
             "imported_by": 1,
             "importer_name": "Fixture User",
             "searches_count": 2,

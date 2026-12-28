@@ -5,6 +5,7 @@ namespace App\Services\Imports;
 use App\Models\CarSearch;
 use App\Models\CsvImport;
 use App\Models\ErrorEvent;
+use App\Models\ImportEvent;
 use App\Models\User;
 use App\Services\Logging\ErrorEventLogger;
 use Illuminate\Http\UploadedFile;
@@ -16,6 +17,7 @@ class CsvQueryImporter
 
     public function __construct(
         protected ErrorEventLogger $errorLog,
+        protected ImportActivity $activity,
     ) {}
 
     /**
@@ -169,6 +171,13 @@ class CsvQueryImporter
 
                 return new CsvImportResult($csvImport, $skippedInvalid);
             });
+
+            $this->activity->record(
+                $result->csvImport,
+                ImportEvent::TYPE_UPLOADED,
+                "Uploaded by {$user->name}, {$uniqueCount} queries waiting",
+                user: $user,
+            );
 
             // The import row does not exist until that transaction commits, so
             // rejections are buffered during the parse and written here, where

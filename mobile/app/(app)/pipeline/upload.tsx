@@ -103,12 +103,12 @@ export default function UploadCsv() {
         </Text>
 
         {/* The standing reminder the panel shows before an upload: a CSV that
-            passes the row cap still commits the app to a long paced run
-            against Wikimedia later. Saying so here is the point of decision. */}
+            passes the row cap still commits the server to a long paced
+            run against Wikimedia. Saying so here is the point of decision. */}
         <View className="rounded-surface border border-accent/40 bg-accent/10 p-3">
           <Text className="text-meta text-accent-text">
-            Importing only queues the searches. Running them is a separate, paced crawl against
-            Wikimedia — plan for it to take a while, and to be resumable.
+            Importing puts the searches in line. The server runs them in the background, paced to
+            suit Wikimedia. Plan for it to take a while; you can close the app.
           </Text>
         </View>
 

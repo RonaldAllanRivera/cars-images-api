@@ -34,6 +34,15 @@ class ImportTest extends ApiTestCase
         $this->assertStringNotContainsString('allan@example.com', $response->getContent());
     }
 
+    public function test_the_import_carries_its_status(): void
+    {
+        $this->actingAsApiUser();
+        $import = $this->csvImport();
+
+        $this->getJson('/api/v1/imports')->assertOk()->assertJsonPath('data.0.status', 'queued');
+        $this->getJson("/api/v1/imports/{$import->id}")->assertOk()->assertJsonPath('data.status', 'queued');
+    }
+
     public function test_the_list_carries_no_coverage(): void
     {
         // Six aggregate counts per row is a per-row fan-out on a screen that

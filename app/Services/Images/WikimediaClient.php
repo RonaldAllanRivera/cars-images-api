@@ -8,6 +8,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use RuntimeException;
 
 class WikimediaClient
 {
@@ -25,6 +26,11 @@ class WikimediaClient
      * redirect cycle on Commons cannot stall a synchronous request.
      */
     private const MAX_CATEGORY_REDIRECTS = 2;
+
+    /**
+     * API error codes that mean "not now, ask again later".
+     */
+    private const BUSY_ERROR_CODES = ['maxlag', 'ratelimited'];
 
     /**
      * One Commons API call, with the shared retry policy, block detection and
@@ -69,17 +75,27 @@ class WikimediaClient
                 'maxlag' => config('images.wikimedia.maxlag', 5),
             ], $params));
 
-        if (in_array($response->status(), $blockStatuses, true)) {
+        // MediaWiki reports its own errors in the body of an HTTP 200, which
+        // would otherwise pass for an empty answer.
+        $errorCode = $response->json('error.code');
+
+        if (in_array($response->status(), $blockStatuses, true)
+            || in_array($errorCode, self::BUSY_ERROR_CODES, true)) {
+            // The header can also be a date; that counts as not given.
+            $retryAfter = (int) $response->header('Retry-After');
+
             throw new WikimediaBlockedException(
                 statusCode: $response->status(),
-                retryAfterSeconds: $response->header('Retry-After') !== ''
-                    ? (int) $response->header('Retry-After')
-                    : null,
+                retryAfterSeconds: $retryAfter > 0 ? $retryAfter : null,
                 responseExcerpt: mb_substr($response->body(), 0, 1024),
             );
         }
 
         $response->throw();
+
+        if ($errorCode !== null) {
+            throw new RuntimeException("Wikimedia API error {$errorCode}: ".$response->json('error.info'));
+        }
 
         return $response->json() ?? [];
     }

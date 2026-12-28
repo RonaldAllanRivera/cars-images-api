@@ -20,7 +20,11 @@ class RunSearchQueryAction
     /**
      * Run a single CarSearch synchronously.
      *
-     * Marks the search as `completed` on success, `failed` on any throw.
+     * Marks the search as `completed` on success, `failed` on any throw but
+     * one: a CSV query stopped by a Wikimedia block goes back to `pending`,
+     * because the background runner tries it again once the block lifts. An
+     * ad-hoc search has no such second chance, so it becomes `failed`.
+     *
      * On WikimediaBlockedException, records a wikimedia_block_events row
      * before re-throwing so the bulk-run caller can stop the loop.
      *
@@ -34,7 +38,11 @@ class RunSearchQueryAction
         try {
             $this->searchService->runSearch($search);
         } catch (WikimediaBlockedException $e) {
-            $this->markFailed($search);
+            if ($search->csv_import_id === null) {
+                $this->markFailed($search);
+            } else {
+                $this->putBackInLine($search);
+            }
 
             WikimediaBlockEvent::create([
                 'car_search_id' => $search->id,
@@ -83,6 +91,11 @@ class RunSearchQueryAction
             : "{$search->from_year}-{$search->to_year}";
 
         return "{$search->make} {$search->model} {$years}";
+    }
+
+    private function putBackInLine(CarSearch $search): void
+    {
+        $search->forceFill(['status' => 'pending', 'claimed_at' => null])->save();
     }
 
     private function markFailed(CarSearch $search): void

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Filament;
 
+use App\Enums\ImportStatus;
 use App\Filament\Resources\SearchQueryResource\Pages\ListSearchQueries;
 use App\Models\CarSearch;
 use App\Models\CsvImport;
@@ -45,43 +46,33 @@ class SearchQueryResourceTest extends TestCase
             ->assertCanNotSeeTableRecords([$adHocSearch]);
     }
 
-    public function test_run_action_marks_search_completed_on_success(): void
+    public function test_run_action_queues_the_search(): void
     {
-        Http::fake([
-            '*' => Http::response(['query' => ['search' => []]], 200),
-        ]);
+        Http::fake();
 
         $user = User::factory()->create();
         $csvImport = CsvImport::create([
             'original_filename' => 'sample.csv',
             'total_rows' => 1, 'unique_combos' => 1, 'duplicates_skipped' => 0,
             'imported_by' => $user->id,
+            'status' => 'paused',
         ]);
         $search = CarSearch::create([
             'make' => 'Toyota', 'model' => 'RAV4',
             'from_year' => 1997, 'to_year' => 1997,
             'transparent_background' => false, 'images_per_year' => 5,
-            'status' => 'pending', 'requested_by' => $user->id,
+            'status' => 'failed', 'requested_by' => $user->id,
             'csv_import_id' => $csvImport->id,
         ]);
 
         Livewire::actingAs($user)
             ->test(ListSearchQueries::class)
+            ->assertTableActionHasLabel('run', 'Run in background', $search)
             ->callTableAction('run', $search)
             ->assertNotified();
 
-        $this->assertSame('completed', $search->fresh()->status);
-    }
-
-    public function test_the_panel_actually_serves_the_signal_script(): void
-    {
-        // Guards the wiring, not the behaviour. The action can dispatch
-        // `bulk-run-finished` perfectly while the render hook that listens for
-        // it is unregistered, and every other test here would still pass — the
-        // feature would simply be dead in the browser.
-        $this->actingAs(User::factory()->create())
-            ->get('/admin/search-queries')
-            ->assertOk()
-            ->assertSee('bulk-run-finished', escape: false);
+        $this->assertSame('pending', $search->fresh()->status);
+        $this->assertSame(ImportStatus::Queued, $csvImport->fresh()->status);
+        Http::assertNothingSent();
     }
 }

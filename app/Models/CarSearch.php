@@ -24,6 +24,7 @@ class CarSearch extends Model
         'status',
         'requested_by',
         'csv_import_id',
+        'claimed_at',
     ];
 
     protected function casts(): array
@@ -33,6 +34,7 @@ class CarSearch extends Model
             'to_year' => 'integer',
             'transparent_background' => 'boolean',
             'images_per_year' => 'integer',
+            'claimed_at' => 'immutable_datetime',
         ];
     }
 

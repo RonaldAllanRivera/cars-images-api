@@ -61,11 +61,11 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::get('imports/{import}', [ImportController::class, 'show'])->name('imports.show');
         });
 
-        // Reaches Wikimedia repeatedly, so it shares the tightest authenticated
-        // limit with POST /searches. The per-chunk bounds are config, not
-        // parameters - a client cannot ask for a bigger slice. Placed above
-        // searches/{search} as cheap insurance: those are all GET today, so a
-        // POST literal cannot be captured, but that stays true for free.
+        // Puts an import in line for the background runner. Each call can lead
+        // to many Wikimedia requests, so it shares the tightest authenticated
+        // limit with POST /searches. Placed above searches/{search} as cheap
+        // insurance: those are all GET today, so a POST literal cannot be
+        // captured, but that stays true for free.
         Route::post('searches/run-chunk', RunChunkController::class)
             ->middleware(['ability:'.TokenAbilities::SEARCH_RUN, 'throttle:10,1'])
             ->name('searches.run-chunk');

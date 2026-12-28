@@ -4,6 +4,7 @@ namespace Tests\Feature\Services\Imports;
 
 use App\Models\CarSearch;
 use App\Models\CsvImport;
+use App\Models\ImportEvent;
 use App\Models\User;
 use App\Services\Imports\CsvImportException;
 use App\Services\Imports\CsvQueryImporter;
@@ -183,5 +184,24 @@ class CsvQueryImporterTest extends TestCase
 
         $this->assertSame(3, $result->csvImport->unique_combos);
         $this->assertSame(3, CarSearch::count());
+    }
+
+    public function test_it_records_the_upload_in_the_activity_log(): void
+    {
+        $rob = User::factory()->create(['name' => 'Rob']);
+        $csv = $this->makeCsv(<<<'CSV'
+        Make,Model,Year,Transmission
+        Toyota,RAV4,1997,A
+        Toyota,RAV4,1997,B
+        Honda,Civic,2010,C
+        CSV);
+
+        $result = app(CsvQueryImporter::class)->import($csv, $rob);
+
+        $event = ImportEvent::sole();
+        $this->assertSame($result->csvImport->id, $event->csv_import_id);
+        $this->assertSame('uploaded', $event->type);
+        $this->assertSame('Uploaded by Rob, 2 queries waiting', $event->message);
+        $this->assertSame($rob->id, $event->user_id);
     }
 }

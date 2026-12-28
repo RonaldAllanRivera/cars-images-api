@@ -2,12 +2,14 @@
 
 namespace Tests\Feature\Filament;
 
+use App\Enums\ImportStatus;
 use App\Filament\Pages\Results;
 use App\Filament\Resources\SearchQueryResource\Pages\ListSearchQueries;
 use App\Models\CarImage;
 use App\Models\CarSearch;
 use App\Models\CsvImport;
 use App\Models\User;
+use Filament\Notifications\Notification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -211,9 +213,19 @@ class RunCoverageTest extends TestCase
 
         $this->assertSame($expected, $component->instance()->runnableSearchIds());
 
-        $component->callAction('runAllPending')
-            ->assertSet('runActive', true)
-            ->assertSet('runTotal', 2);
+        $component
+            ->assertActionHasLabel('runAllPending', 'Run all pending in background (2)')
+            ->callAction('runAllPending')
+            ->assertNotified(Notification::make()
+                ->title('Queued')
+                ->body('2 queries queued. The background runner picks them up on its next run.')
+                ->success());
+
+        $this->assertSame(
+            ['ILX' => 'completed', 'RL' => 'completed', 'Integra' => 'pending', 'TL' => 'pending'],
+            CarSearch::orderBy('id')->pluck('status', 'model')->all(),
+        );
+        $this->assertSame(ImportStatus::Queued, $this->import->fresh()->status);
     }
 
     public function test_run_all_pending_respects_the_active_filters(): void
@@ -223,9 +235,10 @@ class RunCoverageTest extends TestCase
         Livewire::actingAs($this->user)
             ->test(ListSearchQueries::class)
             ->filterTable('coverage', 'not_run')
-            ->callAction('runAllPending')
-            // `failed` is runnable, but the Not-run filter excludes it.
-            ->assertSet('runTotal', 1);
+            ->callAction('runAllPending');
+
+        // `failed` is runnable, but the Not-run filter excludes it.
+        $this->assertSame('failed', CarSearch::where('model', 'TL')->value('status'));
     }
 
     public function test_run_all_pending_is_hidden_when_nothing_is_left_to_run(): void
