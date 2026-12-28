@@ -95,9 +95,12 @@ class BackgroundRunner
                 continue;
             }
 
+            $askedWikimedia = true;
+
             try {
                 if ($this->reuser->reuse($search)) {
                     $reused++;
+                    $askedWikimedia = false;
                 } else {
                     $this->runSearch->execute($search);
                     $ran++;
@@ -118,7 +121,10 @@ class BackgroundRunner
                 break;
             }
 
-            $this->pauseBetweenQueries();
+            // The wait is for Wikimedia's sake, so a reused result needs none.
+            if ($askedWikimedia) {
+                $this->pauseBetweenQueries();
+            }
         }
 
         return new RunnerReport(

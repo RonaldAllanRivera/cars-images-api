@@ -188,6 +188,30 @@ class BackgroundRunnerTest extends TestCase
         Sleep::assertSequence([Sleep::for(1)->second(), Sleep::for(1)->second()]);
     }
 
+    public function test_it_does_not_wait_after_a_reused_result(): void
+    {
+        Sleep::fake(syncWithCarbon: true);
+        config()->set('cars-images.bulk_run_sleep_seconds_between_queries', 1);
+        $this->fakeEmptyCommons();
+        $this->makeImport(['completed', 'completed'], ['status' => ImportStatus::Finished]);
+        $this->makeImport(['pending', 'pending', 'pending']);
+
+        $report = $this->runFor(60);
+
+        $this->assertSame(2, $report->reused);
+        $this->assertSame(1, $report->ran);
+        // Only the query that went to Wikimedia is followed by a wait.
+        Sleep::assertSleptTimes(1);
+    }
+
+    public function test_reused_results_still_respect_the_budget(): void
+    {
+        $this->makeImport(['completed', 'completed'], ['status' => ImportStatus::Finished]);
+        $this->makeImport(['pending', 'pending']);
+
+        $this->assertSame(1, $this->runFor(0)->reused);
+    }
+
     public function test_a_busy_lock_means_nothing_runs(): void
     {
         Http::fake();

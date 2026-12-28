@@ -430,7 +430,7 @@ try:
     catch Throwable: failed++
     processed++
     if processed > 0 and seconds since started >= budget: break
-    sleep(bulk_run_sleep_seconds_between_queries) when > 0
+    sleep(bulk_run_sleep_seconds_between_queries) when > 0, unless the result was reused (no request was made)
 finally: lock.release()
 
 alertIfBlockPersists(): if blocked_since <= now - block_alert_hours and block_alert_sent_at is null:
