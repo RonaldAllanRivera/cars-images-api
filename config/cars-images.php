@@ -84,6 +84,33 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Background runner
+    |--------------------------------------------------------------------------
+    */
+
+    // Seconds one run may keep starting queries. Keep it below the cron interval.
+    'runner_max_seconds' => env('CARS_RUNNER_MAX_SECONDS', 50),
+
+    // Added to the budget above to get the lock's lifetime, so a killed run frees it.
+    'runner_lock_extra_seconds' => env('CARS_RUNNER_LOCK_EXTRA_SECONDS', 300),
+
+    // A query still running after this many minutes goes back to pending.
+    'runner_stale_claim_minutes' => env('CARS_RUNNER_STALE_CLAIM_MINUTES', 5),
+
+    // With work waiting, a heartbeat older than this many minutes means the runner has stalled.
+    'runner_stale_minutes' => env('CARS_RUNNER_STALE_MINUTES', 10),
+
+    // Days an earlier import's result may be copied instead of asking Wikimedia again.
+    'reuse_days' => env('CARS_REUSE_DAYS', 30),
+
+    // Minutes to wait after a Wikimedia block that names no retry time.
+    'block_default_minutes' => env('CARS_BLOCK_DEFAULT_MINUTES', 15),
+
+    // Hours a block must last before someone is told.
+    'block_alert_hours' => env('CARS_BLOCK_ALERT_HOURS', 3),
+
+    /*
+    |--------------------------------------------------------------------------
     | Bulk download image sizing
     |--------------------------------------------------------------------------
     |
