@@ -1,6 +1,9 @@
 <?php
 
 return [
+    // The zone people read times in; the app itself stays in UTC.
+    'display_timezone' => env('CARS_DISPLAY_TIMEZONE', 'UTC'),
+
     /*
     |--------------------------------------------------------------------------
     | CSV Import
