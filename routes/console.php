@@ -1,8 +1,7 @@
 <?php
 
-use Illuminate\Foundation\Inspiring;
-use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schedule;
 
-Artisan::command('inspire', function () {
-    $this->comment(Inspiring::quote());
-})->purpose('Display an inspiring quote');
+// No withoutOverlapping(): its lock lasts 24 hours if a run is killed. The
+// runner takes its own, much shorter lock.
+Schedule::command('cars:run-pending')->everyMinute();
