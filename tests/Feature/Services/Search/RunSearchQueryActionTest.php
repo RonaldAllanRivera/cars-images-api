@@ -58,13 +58,14 @@ class RunSearchQueryActionTest extends TestCase
         $this->assertSame(0, WikimediaBlockEvent::count());
     }
 
-    public function test_marks_search_failed_and_logs_block_event_on_429(): void
+    public function test_a_block_puts_the_search_back_to_pending_and_logs_the_block(): void
     {
         Http::fake([
             '*' => Http::response('Rate limit exceeded', 429, ['Retry-After' => '120']),
         ]);
 
         $search = $this->makeImportedSearch();
+        $search->update(['status' => 'running', 'claimed_at' => now()]);
 
         $threw = false;
         try {
@@ -74,7 +75,8 @@ class RunSearchQueryActionTest extends TestCase
         }
 
         $this->assertTrue($threw, 'Action should re-throw WikimediaBlockedException for bulk loops to catch');
-        $this->assertSame('failed', $search->fresh()->status);
+        $this->assertSame('pending', $search->fresh()->status);
+        $this->assertNull($search->fresh()->claimed_at);
         $this->assertSame(1, WikimediaBlockEvent::count());
 
         $event = WikimediaBlockEvent::first();

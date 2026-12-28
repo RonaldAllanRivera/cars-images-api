@@ -2,6 +2,7 @@
 
 namespace Tests\Concerns;
 
+use App\Models\CarImage;
 use App\Models\CarSearch;
 use App\Models\CsvImport;
 use App\Models\User;
@@ -45,5 +46,29 @@ trait BuildsImports
         }
 
         return $import;
+    }
+
+    /**
+     * @param  array<string, mixed>  $overrides
+     */
+    protected function addImage(CarSearch $search, array $overrides = []): CarImage
+    {
+        $id = uniqid('img-', true);
+
+        return CarImage::create([
+            'car_search_id' => $search->id,
+            'provider' => 'wikimedia',
+            'provider_image_id' => $id,
+            'make' => $search->make,
+            'model' => $search->model,
+            'year' => $search->from_year,
+            'title' => "File:{$search->make} {$id}.jpg",
+            'source_url' => "https://upload.wikimedia.org/{$id}.jpg",
+            'thumbnail_url' => "https://upload.wikimedia.org/thumb/{$id}.jpg",
+            'width' => 800,
+            'height' => 600,
+            'download_status' => 'not_downloaded',
+            ...$overrides,
+        ]);
     }
 }
